@@ -24,10 +24,12 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Accept Android SDK Licenses
+        shell: bash
+        run: |
+          yes | sdkmanager --licenses
 
-      - name: Setup Gradle 8.9
+      - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
@@ -39,12 +41,10 @@ jobs:
 
           if ! find . -type f \( -name settings.gradle -o -name settings.gradle.kts \) | grep -q .; then
             ZIP=$(find . -type f -name '*.zip' | head -n 1)
-
             if [ -z "$ZIP" ]; then
-              echo "ERROR: Project ZIP not found"
+              echo "Project ZIP not found"
               exit 1
             fi
-
             mkdir -p extracted
             unzip -q "$ZIP" -d extracted
           fi
@@ -52,16 +52,15 @@ jobs:
           FILE=$(find . -type f \( -name settings.gradle -o -name settings.gradle.kts \) | head -n 1)
 
           if [ -z "$FILE" ]; then
-            echo "ERROR: Gradle project not found"
+            echo "Gradle project not found"
             exit 1
           fi
 
           DIR=$(dirname "$FILE")
           echo "PROJECT_DIR=$DIR" >> "$GITHUB_ENV"
+          echo "Project: $DIR"
 
-          echo "Project found: $DIR"
-
-      - name: Build SnapGold APK
+      - name: Build APK
         run: |
           gradle -p "$PROJECT_DIR" --no-daemon assembleDebug
 
@@ -71,4 +70,5 @@ jobs:
           name: SnapGold-v2.3.5-APK
           path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+          
           
