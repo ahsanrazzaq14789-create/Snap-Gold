@@ -4,7 +4,8 @@ name: SnapGold v2.3.5 APK Build
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches:
+      - main
 
 permissions:
   contents: read
@@ -23,85 +24,113 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK
-        run: |
-          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
-          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
-          echo "$SDK/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
-
-      - name: Accept Licenses and Install SDK
-        shell: bash
-        run: |
-          set -e
-
-          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          SDKMANAGER=$(find "$SDK/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)
-
-          if [ -z "$SDKMANAGER" ]; then
-            echo "SDK Manager not found"
-            exit 1
-          fi
-
-          yes | "$SDKMANAGER" --licenses
-
-          "$SDKMANAGER" \
-            "platform-tools" \
-            "platforms;android-35" \
-            "build-tools;35.0.0"
-
       - name: Setup Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Extract and Find Project
+      - name: Check Android SDK
         shell: bash
         run: |
           set -e
 
-          FILE=$(find . -type f \( \
-            -name settings.gradle -o \
-            -name settings.gradle.kts \
-          \) -not -path '*/.gradle/*' | head -n 1)
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+
+          echo "Android SDK: $SDK"
+
+          if [ ! -d "$SDK/platforms/android-35" ]; then
+            echo "Android SDK 35 missing"
+
+            SDKMANAGER=$(find "$SDK/cmdline-tools" \
+              -type f -name sdkmanager | sort -V | tail -n 1)
+
+            if [ -z "$SDKMANAGER" ]; then
+              echo "SDK Manager not found"
+              exit 1
+            fi
+
+            "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
+          fi
+
+          echo "Android SDK ready"
+
+      - name: Locate or Extract Project
+        shell: bash
+        run: |
+          set -e
+
+          FILE=$(find . -type f \
+            \( -name settings.gradle -o -name settings.gradle.kts \) \
+            -not -path '*/.gradle/*' | head -n 1)
 
           if [ -z "$FILE" ]; then
-            ZIP=$(find . -type f -name '*.zip' | head -n 1)
+
+            ZIP=$(find . -type f -iname '*.zip' | sort | \
+              grep 'v2.3.5' | head -n 1 || true)
+
+            if [ -z "$ZIP" ]; then
+              ZIP=$(find . -type f -iname '*.zip' | head -n 1 || true)
+            fi
 
             if [ -z "$ZIP" ]; then
               echo "Project ZIP not found"
               exit 1
             fi
 
+            echo "Extracting: $ZIP"
+
             mkdir -p extracted_project
             unzip -q "$ZIP" -d extracted_project
 
-            FILE=$(find extracted_project -type f \( \
-              -name settings.gradle -o \
-              -name settings.gradle.kts \
-            \) | head -n 1)
+            FILE=$(find extracted_project -type f \
+              \( -name settings.gradle -o -name settings.gradle.kts \) \
+              | head -n 1)
           fi
 
           if [ -z "$FILE" ]; then
-            echo "Gradle project not found"
+            echo "Gradle settings file not found"
             exit 1
           fi
 
           DIR=$(dirname "$FILE")
+
+          if [ ! -f "$DIR/app/build.gradle" ] && \
+             [ ! -f "$DIR/app/build.gradle.kts" ]; then
+            echo "Android app module not found"
+            exit 1
+          fi
+
           echo "PROJECT_DIR=$DIR" >> "$GITHUB_ENV"
-          echo "Project found: $DIR"
 
-      - name: Build SnapGold APK
+          echo "Project located: $DIR"
+
+      - name: Build SnapGold Debug APK
+        shell: bash
         run: |
-          gradle -p "$PROJECT_DIR" --no-daemon assembleDebug
+          set -e
 
-      - name: Upload APK
+          gradle -p "$PROJECT_DIR" \
+            --no-daemon \
+            --stacktrace \
+            clean assembleDebug
+
+      - name: Verify APK
+        shell: bash
+        run: |
+          APK="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
+
+          if [ ! -f "$APK" ]; then
+            echo "APK file not generated"
+            exit 1
+          fi
+
+          ls -lh "$APK"
+
+      - name: Upload SnapGold APK
         uses: actions/upload-artifact@v4
         with:
           name: SnapGold-v2.3.5-APK
           path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
-          
-          
+          retention-days: 14
           
